@@ -1,6 +1,13 @@
 import { ServerError } from '@colyseus/core';
 import { createClient } from '@supabase/supabase-js';
-import { applyOutcome, emptyStats, type MatchResult, type PlayerStats } from '@deathmatch/shared';
+import {
+  DEV_PROFILES,
+  PRACTICE_BOT_PROFILE,
+  applyOutcome,
+  emptyStats,
+  type MatchResult,
+  type PlayerStats,
+} from '@deathmatch/shared';
 import type { Config } from './config.js';
 
 export interface Identity {
@@ -26,6 +33,11 @@ export class DevStore {
   get(userId: string): PlayerStats {
     return { ...(this.stats.get(userId) ?? emptyStats()) };
   }
+  /** Loads made-up records for the local test accounts; matches then update them as usual. */
+  seedDevProfiles(): void {
+    for (const profile of [...DEV_PROFILES, PRACTICE_BOT_PROFILE])
+      this.stats.set(guestUserId(profile.guestId), { ...profile.stats });
+  }
   settle(
     matchId: string,
     participants: { sessionId: string; userId: string }[],
@@ -44,6 +56,14 @@ export class DevStore {
       );
     }
   }
+}
+
+export function isGuestId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9-]{36}$/i.test(value);
+}
+
+export function guestUserId(guestId: string): string {
+  return `guest:${guestId}`;
 }
 
 export function makeAuthenticate(config: Config) {
@@ -69,9 +89,7 @@ export function makeAuthenticate(config: Config) {
       return { userId: data.user.id, nickname, mode: 'supabase' };
     }
     if (!config.allowGuests) throw new ServerError(401, '로그인이 필요합니다.');
-    if (typeof guestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(guestId)) {
-      throw new ServerError(400, '개발용 참가 ID가 올바르지 않습니다.');
-    }
-    return { userId: `guest:${guestId}`, nickname, mode: 'guest' };
+    if (!isGuestId(guestId)) throw new ServerError(400, '개발용 참가 ID가 올바르지 않습니다.');
+    return { userId: guestUserId(guestId), nickname, mode: 'guest' };
   };
 }

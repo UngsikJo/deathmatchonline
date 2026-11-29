@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DevStore, makeAuthenticate } from './services.js';
+import { DEV_PROFILES } from '@deathmatch/shared';
+import { DevStore, guestUserId, makeAuthenticate } from './services.js';
 import { loadConfig } from './config.js';
 
 describe('development participation and settlement', () => {
@@ -26,6 +27,18 @@ describe('development participation and settlement', () => {
     expect(store.get('u1').currentStreak).toBe(1);
     store.settle('match3', participants, { winnerId: 'b', reason: 'ko' });
     expect(store.get('u1')).toMatchObject({ currentStreak: 0, bestStreak: 1, losses: 1 });
+  });
+  it('preloads test accounts that later matches update normally', () => {
+    const store = new DevStore();
+    store.seedDevProfiles();
+    const [veteran] = DEV_PROFILES;
+    const user = guestUserId(veteran!.guestId);
+    expect(store.get(user)).toEqual(veteran!.stats);
+    store.settle('m', [{ sessionId: 'a', userId: user }], { winnerId: 'a', reason: 'ko' });
+    expect(store.get(user)).toMatchObject({
+      currentStreak: veteran!.stats.currentStreak + 1,
+      wins: veteran!.stats.wins + 1,
+    });
   });
   it('fails closed on production startup and invalid guest configuration', () => {
     expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow('production');

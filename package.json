@@ -12,6 +12,8 @@
   },
   "scripts": {
     "dev": "npm run build -w @deathmatch/shared && concurrently --kill-others -n shared,server,web -c yellow,cyan,magenta \"npm run dev -w @deathmatch/shared\" \"npm run dev -w @deathmatch/server\" \"npm run dev -w @deathmatch/web\"",
+    "dev:practice": "npm run build -w @deathmatch/shared && concurrently --kill-others -n shared,server,web,bot -c yellow,cyan,magenta,green \"npm run dev -w @deathmatch/shared\" \"npm run dev -w @deathmatch/server\" \"npm run dev -w @deathmatch/web\" \"tsx scripts/practice-bot.ts\"",
+    "bot": "npm run build -w @deathmatch/shared && tsx scripts/practice-bot.ts",
     "build": "npm run build -w @deathmatch/shared && npm run build -w @deathmatch/server && npm run build -w @deathmatch/web",
     "typecheck": "tsc -p tsconfig.tools.json && npm run typecheck --workspaces --if-present",
     "pretest": "npm run build -w @deathmatch/shared",

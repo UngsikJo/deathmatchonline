@@ -101,23 +101,18 @@ export class ArenaScene extends Phaser.Scene {
     this.telegraphs = this.add.graphics();
     this.fighters = Array.from({ length: PLAYER_SLOTS }, (_, slot) => this.createFighter(slot));
     this.overlay = this.add.graphics();
-    const canvas = this.game.canvas;
-    canvas.tabIndex = 0;
-    canvas.setAttribute(
+    this.game.canvas.setAttribute(
       'aria-label',
-      '대전 경기장. 클릭한 뒤 좌우 방향키로 이동하고 위쪽 키로 점프, 아래쪽 키로 앉으며 A S D F Q W E R로 스킬을 사용하세요.',
+      '대전 경기장. 경기 중에는 좌우 방향키로 이동하고 위쪽 키로 점프, 아래쪽 키로 앉으며 A S D F Q W E R로 스킬을 사용하세요.',
     );
-    canvas.addEventListener('keydown', this.keyDown);
-    canvas.addEventListener('keyup', this.keyUp);
-    canvas.addEventListener('blur', this.release);
-    canvas.addEventListener('pointerdown', this.focus);
+    // Keys are read from the whole window during a match, so nobody has to click the stage first.
+    window.addEventListener('keydown', this.keyDown);
+    window.addEventListener('keyup', this.keyUp);
     window.addEventListener('blur', this.release);
     document.addEventListener('visibilitychange', this.release);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      canvas.removeEventListener('keydown', this.keyDown);
-      canvas.removeEventListener('keyup', this.keyUp);
-      canvas.removeEventListener('blur', this.release);
-      canvas.removeEventListener('pointerdown', this.focus);
+      window.removeEventListener('keydown', this.keyDown);
+      window.removeEventListener('keyup', this.keyUp);
       window.removeEventListener('blur', this.release);
       document.removeEventListener('visibilitychange', this.release);
       this.release();
@@ -170,16 +165,16 @@ export class ArenaScene extends Phaser.Scene {
     };
   }
 
-  private focus = () => this.game.canvas.focus();
   private keyDown = (event: KeyboardEvent) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || isTyping(event.target)) return;
+    if (!inMatch()) return;
+    // Only during a match, so arrow keys still scroll the page in the lobby.
     if (event.code.startsWith('Arrow') || SKILL_CODES[event.code]) event.preventDefault();
     this.held.add(event.code);
     if (!event.repeat && SKILL_CODES[event.code]) {
       const { x, y } = this.direction();
       gameSession.sendInput(x, y, SKILL_CODES[event.code]);
     }
-    if (event.code === 'Escape') this.game.canvas.blur();
   };
   private keyUp = (event: KeyboardEvent) => {
     this.held.delete(event.code);
@@ -557,6 +552,19 @@ export class ArenaScene extends Phaser.Scene {
     for (const spark of this.sparks)
       this.block(spark.x, spark.y, ART_SCALE * 2, spark.color, Math.min(1, spark.life / 150));
   }
+}
+
+function inMatch(): boolean {
+  const phase = gameSession.getSnapshot().snapshot?.phase;
+  return phase === 'countdown' || phase === 'active';
+}
+
+/** Typing a nickname or password must never move the fighter. */
+function isTyping(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
 }
 
 /** ImageData requires a buffer that is definitely not a SharedArrayBuffer. */

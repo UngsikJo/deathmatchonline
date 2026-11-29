@@ -4,7 +4,7 @@ import { Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import type { Config } from './config.js';
 import { makeDuelRoom } from './rooms/DuelRoom.js';
-import { DevStore, makeAuthenticate } from './services.js';
+import { DevStore, guestUserId, isGuestId, makeAuthenticate } from './services.js';
 
 export function createGameServer(config: Config) {
   const app = express();
@@ -28,6 +28,20 @@ export function createGameServer(config: Config) {
   app.get('/health', (_req, res) =>
     res.json({ ok: true, version: '0.1.0', persistence: 'memory', productionReady: false }),
   );
+  const store = new DevStore();
+  if (config.allowGuests) {
+    // Guest mode is local-only. Preload the test accounts and let the lobby show a guest's
+    // record before it joins a match.
+    store.seedDevProfiles();
+    app.get('/dev/guest-stats', (req, res) => {
+      const { guestId } = req.query;
+      if (!isGuestId(guestId)) {
+        res.status(400).json({ error: '개발용 참가 ID가 올바르지 않습니다.' });
+        return;
+      }
+      res.json(store.get(guestUserId(guestId)));
+    });
+  }
   const server = new Server({
     greet: false,
     transport: new WebSocketTransport({
@@ -36,6 +50,6 @@ export function createGameServer(config: Config) {
       verifyClient: ({ origin }: { origin: string }) => !origin || config.origins.has(origin),
     }),
   });
-  server.define('duel', makeDuelRoom(new DevStore(), makeAuthenticate(config)));
+  server.define('duel', makeDuelRoom(store, makeAuthenticate(config)));
   return server;
 }

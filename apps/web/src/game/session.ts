@@ -2,6 +2,7 @@ import { Client, type Room } from '@colyseus/sdk';
 import { emptyStats, type InputMessage, type PlayerStats, type Snapshot } from '@deathmatch/shared';
 import { supabase } from '../lib/supabase';
 
+const SERVER_URL = import.meta.env.VITE_GAME_SERVER_URL || 'http://localhost:2567';
 const RECONNECT_KEY = 'deathmatch.reconnect';
 const GUEST_KEY = 'deathmatch.guest';
 export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -14,7 +15,7 @@ interface View {
 }
 
 export class GameSession {
-  private client = new Client(import.meta.env.VITE_GAME_SERVER_URL || 'http://localhost:2567');
+  private client = new Client(SERVER_URL);
   private room: Room | null = null;
   private listeners = new Set<() => void>();
   private view: View = {
@@ -138,10 +139,40 @@ export class GameSession {
     if (room) await room.leave().catch(() => undefined);
   }
 
-  newGuest() {
-    if (this.room || this.view.status === 'connecting') return;
-    sessionStorage.setItem(GUEST_KEY, crypto.randomUUID());
+  currentGuestId(): string | null {
+    return sessionStorage.getItem(GUEST_KEY);
+  }
+
+  /** Switches this tab to another development guest. Returns false while in a match. */
+  switchGuest(guestId: string): boolean {
+    if (this.room || this.view.status === 'connecting') return false;
+    sessionStorage.setItem(GUEST_KEY, guestId);
     this.update({ stats: emptyStats(), snapshot: null });
+    void this.loadGuestStats();
+    return true;
+  }
+
+  newGuest(): string | null {
+    const guestId = crypto.randomUUID();
+    return this.switchGuest(guestId) ? guestId : null;
+  }
+
+  /** Shows a development guest's server record in the lobby before it joins a match. */
+  async loadGuestStats(): Promise<void> {
+    const guestId = this.currentGuestId();
+    if (!guestId || this.room) return;
+    try {
+      const response = await fetch(
+        `${SERVER_URL}/dev/guest-stats?guestId=${encodeURIComponent(guestId)}`,
+      );
+      if (!response.ok) return;
+      const stats = (await response.json()) as PlayerStats;
+      // A switch or a join may have happened while the request was in flight.
+      if (this.room || this.currentGuestId() !== guestId || typeof stats.wins !== 'number') return;
+      this.update({ stats });
+    } catch {
+      // The record simply stays hidden until the next match if the server is not up yet.
+    }
   }
 
   renderTime() {

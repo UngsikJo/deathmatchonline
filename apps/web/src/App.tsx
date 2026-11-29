@@ -6,6 +6,7 @@ import {
   type FormEvent,
 } from 'react';
 import {
+  DEV_PROFILES,
   RULES,
   SKILLS,
   type EndReason,
@@ -61,7 +62,7 @@ export default function App() {
   const [recovery, setRecovery] = useState(false);
   const [menu, setMenu] = useState(false);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
-  const [canvasFocused, setCanvasFocused] = useState(false);
+  const [guestId, setGuestId] = useState(() => gameSession.currentGuestId());
   const [now, setNow] = useState(0);
   const snapshot = view.snapshot;
   const mine = snapshot?.players.find((p) => p.id === view.sessionId);
@@ -78,21 +79,14 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
-    // focusout fires before the next element receives focus, so read the result a tick later.
-    let pending = 0;
-    const track = () => {
-      window.clearTimeout(pending);
-      pending = window.setTimeout(() =>
-        setCanvasFocused(document.activeElement?.tagName === 'CANVAS'),
-      );
+    // Esc toggles the match menu; the fight keeps running underneath it.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== 'Escape' || gameSession.getSnapshot().snapshot?.phase !== 'active') return;
+      setMenu((open) => !open);
+      setConfirmSurrender(false);
     };
-    document.addEventListener('focusin', track);
-    document.addEventListener('focusout', track);
-    return () => {
-      window.clearTimeout(pending);
-      document.removeEventListener('focusin', track);
-      document.removeEventListener('focusout', track);
-    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
   useEffect(() => {
     if (!supabase) return;
@@ -108,8 +102,20 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (sessionStorage.getItem('deathmatch.reconnect')) void gameSession.connect(nickname, true);
+    // Signed-in accounts get their record from the server on join, not from guest storage.
+    else if (!supabase) void gameSession.loadGuestStats();
+    else
+      void supabase.auth.getSession().then(({ data }) => {
+        if (!data.session) void gameSession.loadGuestStats();
+      });
     // Restore once on page load; later nickname edits must not create connections.
   }, []);
+  function switchProfile(profile: (typeof DEV_PROFILES)[number]) {
+    if (!gameSession.switchGuest(profile.guestId)) return;
+    setGuestId(profile.guestId);
+    setNickname(profile.nickname);
+    sessionStorage.setItem('deathmatch.nickname', profile.nickname);
+  }
   async function join(event?: FormEvent) {
     event?.preventDefault();
     sessionStorage.setItem('deathmatch.nickname', nickname);
@@ -252,12 +258,29 @@ export default function App() {
           <div className="dev-note">
             <span>DEV NOTE</span>
             <p>
-              다른 브라우저 창에서도 접속해 대전할 수 있습니다. 전적은 서버 재시작 시 초기화됩니다.
+              혼자 연습하려면 <code>npm run dev:practice</code>로 실행하세요. 연습봇이 상대로
+              들어옵니다. 전적은 서버 재시작 시 초기화됩니다.
             </p>
+            {import.meta.env.DEV && !email && (
+              <div className="profile-picker" role="group" aria-label="테스트 계정">
+                {DEV_PROFILES.map((profile) => (
+                  <button
+                    key={profile.key}
+                    className={`profile ${guestId === profile.guestId ? 'active' : ''}`}
+                    disabled={participating}
+                    aria-pressed={guestId === profile.guestId}
+                    onClick={() => switchProfile(profile)}
+                  >
+                    <strong>{profile.nickname}</strong>
+                    <small>{profile.description}</small>
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               className="text-button"
               disabled={participating || !!email}
-              onClick={() => gameSession.newGuest()}
+              onClick={() => setGuestId(gameSession.newGuest() ?? guestId)}
             >
               새 테스트 사용자로 전환
             </button>
@@ -287,7 +310,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className={`arena-stage ${canvasFocused ? 'focused' : ''}`}>
+          <div className={`arena-stage ${active ? 'live' : ''}`}>
             <GameCanvas />
             <div className="hud">
               <HealthBar fighter={leftFighter} slot={0} sessionId={view.sessionId} />
@@ -327,21 +350,13 @@ export default function App() {
                 <strong className="banner">
                   {Math.max(1, Math.ceil((snapshot.startsAt - now) / 1000))}
                 </strong>
-                <p>경기장을 클릭해 준비하세요 · 체력 100 · 120초</p>
+                <p>키보드로 바로 조작합니다 · 체력 100 · 120초</p>
               </div>
             )}
             {showFight && (
               <div className="arena-overlay flash" aria-hidden="true">
                 <strong className="banner">FIGHT!</strong>
               </div>
-            )}
-            {active && !canvasFocused && !menu && view.status === 'connected' && (
-              <button
-                className="focus-hint"
-                onClick={() => document.querySelector('canvas')?.focus()}
-              >
-                경기장을 클릭하면 조작할 수 있습니다
-              </button>
             )}
             {finished && snapshot.result && (
               <div className={`arena-overlay result ${won ? 'won' : ''}`}>
@@ -371,15 +386,9 @@ export default function App() {
               <div className="arena-overlay">
                 <div className="overlay-card menu">
                   <h2>경기 메뉴</h2>
-                  <p>← → 이동 · ↑ 점프 · ↓ 앉기 · A S D F Q W E R 스킬</p>
+                  <p>← → 이동 · ↑ 점프 · ↓ 앉기 · A S D F Q W E R 스킬 · Esc 메뉴</p>
                   {active && <p className="warning">메뉴를 열어도 전투는 계속됩니다.</p>}
-                  <button
-                    className="button secondary"
-                    onClick={() => {
-                      setMenu(false);
-                      document.querySelector('canvas')?.focus();
-                    }}
-                  >
+                  <button className="button secondary" onClick={() => setMenu(false)}>
                     경기로 돌아가기
                   </button>
                   {active && (
